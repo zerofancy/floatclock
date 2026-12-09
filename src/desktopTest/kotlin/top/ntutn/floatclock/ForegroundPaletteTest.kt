@@ -8,13 +8,16 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.yield
 import top.ntutn.floatclock.storage.ThemeModel
+import java.awt.image.BufferedImage
 import java.io.IOException
 import javax.swing.JRadioButtonMenuItem
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ForegroundPaletteTest {
@@ -131,6 +134,53 @@ class ForegroundPaletteTest {
             menu.applyRandomColor()
             assertTrue(settings.model.foregroundRgb() in 1..20)
             assertEquals(1, items.count { it.isSelected })
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun swingMenuItemsDisplayColorSwatchIconsAndUpdateOnReplacement() = runBlocking(Dispatchers.Swing) {
+        val loaded = ForegroundPalette.load()
+        var saved = ThemeModel("digital", 0x1A, 0x3B, 0x32) // 深海绿
+        val settings = ClockSettings({ saved }) { edit -> edit(saved).also { saved = it } }
+        val menu = ForegroundColorMenu(loaded, settings)
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { settings.run() }
+        try {
+            menu.refresh()
+            val items = (0 until 7).map { menu.menu.getItem(it) as JRadioButtonMenuItem }
+            for (item in items) {
+                val expectedRgb = item.toolTipText.substring(1).toInt(16)
+                val icon = assertNotNull(item.icon as? ColorSwatchIcon)
+                assertEquals(expectedRgb, icon.rgb)
+                assertSame(icon, item.disabledIcon)
+            }
+            val randomItem = assertNotNull(menu.menu.getItem(menu.menu.itemCount - 1))
+            assertNull(randomItem.icon)
+
+            // Repeated refresh keeps existing swatch icon instances when colors do not change.
+            val firstIcon = items[0].icon as ColorSwatchIcon
+            menu.refresh()
+            assertSame(firstIcon, items[0].icon)
+
+            // Verify icon renders its exact RGB color at the center.
+            val image = BufferedImage(firstIcon.iconWidth, firstIcon.iconHeight, BufferedImage.TYPE_INT_ARGB)
+            val graphics = image.createGraphics()
+            try {
+                firstIcon.paintIcon(items[0], graphics, 0, 0)
+                assertEquals(0xFF1A3B32.toInt(), image.getRGB(firstIcon.iconWidth / 2, firstIcon.iconHeight / 2))
+            } finally {
+                graphics.dispose()
+            }
+
+            // Replacing the selected slot updates both icon and disabledIcon.
+            settings.update { it.copy(colorR = 0xF7, colorG = 0xE8, colorB = 0xAA) }
+            yield()
+            menu.refresh()
+            val selected = items.single { it.isSelected }
+            val updatedIcon = assertNotNull(selected.icon as? ColorSwatchIcon)
+            assertEquals(0xF7E8AA, updatedIcon.rgb)
+            assertSame(updatedIcon, selected.disabledIcon)
         } finally {
             job.cancelAndJoin()
         }
