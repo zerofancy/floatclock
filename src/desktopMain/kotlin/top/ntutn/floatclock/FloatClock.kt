@@ -61,6 +61,7 @@ import top.ntutn.floatclock.net.NetSpeed
 import top.ntutn.floatclock.net.NetSpeedMonitor
 import top.ntutn.floatclock.net.humanBps
 import top.ntutn.floatclock.storage.DataStoreFactory
+import top.ntutn.floatclock.updater.UpdateCheckWindow
 import java.awt.Dimension
 import java.awt.GraphicsConfiguration
 import java.awt.GraphicsDevice
@@ -160,6 +161,7 @@ fun main() {
         var screenRevision by remember { mutableStateOf(0) }
         var text by remember { mutableStateOf("00:00") }
         var aboutVisible by remember { mutableStateOf(false) }
+        var updateCheckVisible by remember { mutableStateOf(false) }
         val themeDataStore = remember { DataStoreFactory().createThemeDataStore() }
         val settings = remember(themeDataStore) { ClockSettings(themeDataStore) }
         val appearance = settings.model.appearance()
@@ -299,6 +301,7 @@ fun main() {
                     add(loginItemMenuItem)
                 }
                 addSeparator()
+                add("检查更新").addActionListener { updateCheckVisible = true }
                 add("关于").addActionListener { aboutVisible = true }
                 add("退出").addActionListener { exitApplication() }
 
@@ -355,6 +358,10 @@ fun main() {
             ) {
                 AboutContent()
             }
+        }
+
+        if (updateCheckVisible) {
+            UpdateCheckWindow(onCloseRequest = { updateCheckVisible = false })
         }
 
         if (settings.ready) overlayTargets.forEach { target ->

@@ -55,6 +55,11 @@ private val acknowledgements = listOf(
         "持久化保存颜色、时钟样式等应用设置。",
     ),
     Acknowledgement(
+        "KMP Updater",
+        "https://github.com/zerofancy/kmp-updater",
+        "对接更新服务，提供手动检查更新、应用内流式下载与文件摘要校验。",
+    ),
+    Acknowledgement(
         "Kotlinx Coroutines",
         "https://github.com/Kotlin/kotlinx.coroutines",
         "处理异步任务、状态流、定时刷新与 Swing 线程调度。",
