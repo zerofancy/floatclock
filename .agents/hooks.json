@@ -1,0 +1,11 @@
+{
+  "max-file-lines": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/check_file_lines.py",
+        "timeout": 15
+      }
+    ]
+  }
+}
