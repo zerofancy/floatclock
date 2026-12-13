@@ -28,6 +28,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -73,6 +74,7 @@ import java.text.SimpleDateFormat
 import javax.swing.JCheckBoxMenuItem
 import javax.swing.JDialog
 import javax.swing.JMenu
+import javax.swing.JMenuItem
 import javax.swing.ButtonGroup
 import javax.swing.JRadioButtonMenuItem
 import javax.swing.JPopupMenu
@@ -108,6 +110,60 @@ private val BACKGROUND_LABELS = linkedMapOf(
     "black" to "黑色",
     "white" to "白色",
 )
+
+internal fun createBackgroundMenuItems(): Map<String, JCheckBoxMenuItem> =
+    BACKGROUND_COLORS.mapValues { (name, color) ->
+        JCheckBoxMenuItem(BACKGROUND_LABELS.getValue(name)).applyColorSwatch(color)
+    }
+
+internal fun createOutlineMenuItems(): Map<String, JRadioButtonMenuItem> =
+    OutlineColors.mapValues { (name, color) ->
+        JRadioButtonMenuItem(BACKGROUND_LABELS.getValue(name)).applyColorSwatch(color)
+    }
+
+internal fun populateOutlineMenu(
+    outlineMenu: JMenu,
+    showOutlineMenuItem: JCheckBoxMenuItem,
+    outlineMenuItems: Map<String, JRadioButtonMenuItem>,
+    onToggleOutline: (Boolean) -> Unit,
+    onSelectOutlineColor: (String) -> Unit,
+) {
+    showOutlineMenuItem.addActionListener {
+        onToggleOutline(showOutlineMenuItem.isSelected)
+    }
+    outlineMenu.add(showOutlineMenuItem)
+    outlineMenu.addSeparator()
+    val outlineGroup = ButtonGroup()
+    outlineMenuItems.forEach { (name, item) ->
+        outlineGroup.add(item)
+        item.addActionListener { onSelectOutlineColor(name) }
+        outlineMenu.add(item)
+    }
+}
+
+internal fun syncOutlineMenuState(
+    outlineMenu: JMenu,
+    showOutlineMenuItem: JCheckBoxMenuItem,
+    outlineMenuItems: Map<String, JRadioButtonMenuItem>,
+    appearance: ClockAppearance,
+    ready: Boolean,
+) {
+    showOutlineMenuItem.isSelected = appearance.showOutline
+    showOutlineMenuItem.isEnabled = ready
+    outlineMenu.isEnabled = ready
+    outlineMenuItems.forEach { (name, item) ->
+        item.isSelected = name == appearance.outlineName
+        item.isEnabled = ready && appearance.showOutline
+    }
+}
+
+private fun <T : JMenuItem> T.applyColorSwatch(color: Color): T = apply {
+    if (color.alpha > 0f) {
+        val swatchIcon = ColorSwatchIcon(color.toArgb())
+        icon = swatchIcon
+        disabledIcon = swatchIcon
+    }
+}
 private val isMacOS = System.getProperty("os.name").startsWith("Mac", ignoreCase = true)
 private val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 private val isAutoStartSupported: Boolean get() = AutoStart.isSupported()
@@ -179,12 +235,9 @@ fun main() {
         val showOutlineMenuItem = remember { JCheckBoxMenuItem("显示描边") }
         val outlineMenu = remember { JMenu("描边颜色") }
         val backgroundMenu = remember { JMenu("背景色") }
-        val outlineMenuItems = remember {
-            OutlineColors.keys.associateWith { JRadioButtonMenuItem(BACKGROUND_LABELS.getValue(it)) }
-        }
+        val outlineMenuItems = remember { createOutlineMenuItems() }
         val loginItemMenuItem = remember { JCheckBoxMenuItem("开机启动") }
-        val backgroundMenuItems =
-            BACKGROUND_COLORS.keys.associateWith { remember(it) { JCheckBoxMenuItem(BACKGROUND_LABELS.getValue(it)) } }
+        val backgroundMenuItems = remember { createBackgroundMenuItems() }
 
         val foregroundMenu = remember(settings) { ForegroundColorMenu(ForegroundPalette.load(), settings) }
         val applyRandomColor: () -> Unit = remember(foregroundMenu) { { foregroundMenu.applyRandomColor() } }
@@ -216,10 +269,7 @@ fun main() {
                 styleMenuDigitalItem.isSelected = appearance.style == "digital"
                 styleMenuNormalItem.isSelected = appearance.style == "normal"
                 showNetSpeedMenuItem.isSelected = appearance.showNetSpeed
-                showOutlineMenuItem.isSelected = appearance.showOutline
-                showOutlineMenuItem.isEnabled = settings.ready
-                outlineMenu.isEnabled = settings.ready && appearance.showOutline
-                outlineMenuItems.forEach { (name, item) -> item.isSelected = name == appearance.outlineName }
+                syncOutlineMenuState(outlineMenu, showOutlineMenuItem, outlineMenuItems, appearance, settings.ready)
                 backgroundMenu.isEnabled = settings.ready && !appearance.showOutline
                 backgroundMenu.text = if (appearance.showOutline) "背景色（描边时固定透明）" else "背景色"
                 backgroundMenuItems.forEach { (name, item) ->
@@ -252,12 +302,6 @@ fun main() {
                     }
                     add(styleMenuDigitalItem)
                     add(styleMenuNormalItem)
-                    addSeparator()
-                    showOutlineMenuItem.addActionListener {
-                        val selected = showOutlineMenuItem.isSelected
-                        settings.update { it.copy(showOutline = selected) }
-                    }
-                    add(showOutlineMenuItem)
                 }.also { add(it) }
                 addSeparator()
                 add(foregroundMenu.menu)
@@ -270,12 +314,13 @@ fun main() {
                         add(item)
                     }
                 }.also { add(it) }
-                val outlineGroup = ButtonGroup()
-                outlineMenuItems.forEach { (name, item) ->
-                    outlineGroup.add(item)
-                    item.addActionListener { settings.update { it.copy(outlineColor = name) } }
-                    outlineMenu.add(item)
-                }
+                populateOutlineMenu(
+                    outlineMenu = outlineMenu,
+                    showOutlineMenuItem = showOutlineMenuItem,
+                    outlineMenuItems = outlineMenuItems,
+                    onToggleOutline = { selected -> settings.update { it.copy(showOutline = selected) } },
+                    onSelectOutlineColor = { name -> settings.update { it.copy(outlineColor = name) } },
+                )
                 add(outlineMenu)
                 addSeparator()
                 showNetSpeedMenuItem.addActionListener {

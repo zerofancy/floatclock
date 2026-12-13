@@ -10,6 +10,8 @@ import kotlinx.coroutines.yield
 import top.ntutn.floatclock.storage.ThemeModel
 import java.awt.image.BufferedImage
 import java.io.IOException
+import javax.swing.JCheckBoxMenuItem
+import javax.swing.JMenu
 import javax.swing.JRadioButtonMenuItem
 import kotlin.random.Random
 import kotlin.test.Test
@@ -184,5 +186,81 @@ class ForegroundPaletteTest {
         } finally {
             job.cancelAndJoin()
         }
+    }
+
+    @Test
+    fun backgroundAndOutlineMenuItemsUseSameColorSwatchIcons() = runBlocking(Dispatchers.Swing) {
+        val backgroundItems = createBackgroundMenuItems()
+        val transparentItem = assertNotNull(backgroundItems["transparent"])
+        assertNull(transparentItem.icon)
+        assertNull(transparentItem.disabledIcon)
+
+        val expectedSwatches = mapOf("black" to 0x000000, "white" to 0xFFFFFF)
+        for ((key, expectedRgb) in expectedSwatches) {
+            val bgItem = assertNotNull(backgroundItems[key])
+            val bgIcon = assertNotNull(bgItem.icon as? ColorSwatchIcon)
+            assertEquals(expectedRgb, bgIcon.rgb)
+            assertSame(bgIcon, bgItem.disabledIcon)
+        }
+
+        val outlineItems = createOutlineMenuItems()
+        for ((key, expectedRgb) in expectedSwatches) {
+            val outlineItem = assertNotNull(outlineItems[key])
+            val outlineIcon = assertNotNull(outlineItem.icon as? ColorSwatchIcon)
+            assertEquals(expectedRgb, outlineIcon.rgb)
+            assertSame(outlineIcon, outlineItem.disabledIcon)
+        }
+    }
+
+    @Test
+    fun outlineMenuContainsShowOutlineAndDisablesOnlyColorItemsWhenOff() = runBlocking(Dispatchers.Swing) {
+        val outlineMenu = JMenu("描边颜色")
+        val showOutlineItem = JCheckBoxMenuItem("显示描边")
+        val outlineItems = createOutlineMenuItems()
+        var toggledTo: Boolean? = null
+        var selectedColor: String? = null
+
+        populateOutlineMenu(
+            outlineMenu = outlineMenu,
+            showOutlineMenuItem = showOutlineItem,
+            outlineMenuItems = outlineItems,
+            onToggleOutline = { toggledTo = it },
+            onSelectOutlineColor = { selectedColor = it },
+        )
+
+        assertEquals(4, outlineMenu.menuComponentCount)
+        assertSame(showOutlineItem, outlineMenu.getItem(0))
+        assertNull(outlineMenu.getItem(1)) // separator
+        assertSame(outlineItems["black"], outlineMenu.getItem(2))
+        assertSame(outlineItems["white"], outlineMenu.getItem(3))
+
+        val hiddenAppearance = ThemeModel("digital", 0, 0, 0, showOutline = false, outlineColor = "white").appearance()
+        syncOutlineMenuState(outlineMenu, showOutlineItem, outlineItems, hiddenAppearance, ready = false)
+        assertFalse(outlineMenu.isEnabled)
+        assertFalse(showOutlineItem.isEnabled)
+        assertTrue(outlineItems.values.none { it.isEnabled })
+
+        syncOutlineMenuState(outlineMenu, showOutlineItem, outlineItems, hiddenAppearance, ready = true)
+        assertTrue(outlineMenu.isEnabled)
+        assertTrue(showOutlineItem.isEnabled)
+        assertFalse(showOutlineItem.isSelected)
+        assertTrue(outlineItems.values.none { it.isEnabled })
+        assertTrue(outlineItems.getValue("white").isSelected)
+        assertFalse(outlineItems.getValue("black").isSelected)
+
+        showOutlineItem.doClick(0)
+        assertEquals(true, toggledTo)
+
+        val visibleAppearance = ThemeModel("digital", 0, 0, 0, showOutline = true, outlineColor = "black").appearance()
+        syncOutlineMenuState(outlineMenu, showOutlineItem, outlineItems, visibleAppearance, ready = true)
+        assertTrue(outlineMenu.isEnabled)
+        assertTrue(showOutlineItem.isEnabled)
+        assertTrue(showOutlineItem.isSelected)
+        assertTrue(outlineItems.values.all { it.isEnabled })
+        assertTrue(outlineItems.getValue("black").isSelected)
+        assertFalse(outlineItems.getValue("white").isSelected)
+
+        outlineItems.getValue("white").doClick(0)
+        assertEquals("white", selectedColor)
     }
 }
