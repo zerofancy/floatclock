@@ -1,3 +1,4 @@
+import dev.detekt.gradle.Detekt
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import org.gradle.api.tasks.Exec
@@ -109,6 +110,7 @@ plugins {
     alias(libs.plugins.buildconfig)
     alias(libs.plugins.kotlinx.serialization)
     alias(libs.plugins.keepkit)
+    alias(libs.plugins.detekt)
 }
 
 group = "top.ntutn"
@@ -257,4 +259,14 @@ tasks.register<PublishUpdaterReleaseTask>("publishReleaseToUpdater") {
     dryRun.set(providers.gradleProperty("updater.dryRun").map { it.equals("true", ignoreCase = true) }.orElse(false))
     binariesDir.set(layout.buildDirectory.dir("compose/binaries"))
     stateRootDir.set(layout.buildDirectory.dir("updater-publish"))
+}
+
+detekt {
+    config.setFrom(files("config/detekt/detekt.yml"))
+    buildUponDefaultConfig.set(false)
+}
+
+tasks.withType<Detekt>().configureEach {
+    // Exclude Compose/BuildConfig generated sources; compiled classes are already on the Detekt classpath.
+    exclude { it.file.toPath().startsWith(layout.buildDirectory.dir("generated").get().asFile.toPath()) }
 }

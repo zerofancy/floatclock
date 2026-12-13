@@ -3,8 +3,26 @@
     "Stop": [
       {
         "type": "command",
-        "command": "python3 ./hooks/check_file_lines.py",
+        "command": "python3 -B ./hooks/check_file_lines.py",
         "timeout": 15
+      }
+    ]
+  },
+  "logging-rules": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 -B ./hooks/check_logging_rules.py",
+        "timeout": 15
+      }
+    ]
+  },
+  "detekt-static-check": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 -B ./hooks/check_detekt.py",
+        "timeout": 60
       }
     ]
   }

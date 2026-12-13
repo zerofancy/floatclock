@@ -1,0 +1,84 @@
+# FloatClock Detekt 2.0 规则配置（精选高信噪比、类型解析级规则）
+# 配合 .agents/hooks.json 的 Stop Hook，仅对本轮编辑过的 .kt 文件生效。
+
+style:
+  active: true
+  ForbiddenImport:
+    active: true
+    forbiddenImports:
+      - value: 'ch.qos.logback.*'
+        reason: '业务代码统一使用 SLF4J API，禁止直接依赖 Logback 实现 API。'
+      - value: 'java.util.logging.*'
+        reason: '业务代码统一使用 SLF4J API，禁止使用 java.util.logging。'
+      - value: 'org.apache.logging.log4j.*'
+        reason: '业务代码统一使用 SLF4J API，禁止使用 Log4j API。'
+  ForbiddenMethodCall:
+    active: true
+    methods:
+      - value: 'kotlinx.coroutines.delay(kotlin.Long)'
+        reason: '旧版 Long 重载请转换为 Duration 重载（如 500.milliseconds / 1.seconds）。'
+      - value: 'kotlinx.coroutines.withTimeout(kotlin.Long, kotlin.coroutines.SuspendFunction1)'
+        reason: '旧版 Long 重载请转换为 Duration 重载。'
+      - value: 'kotlinx.coroutines.withTimeoutOrNull(kotlin.Long, kotlin.coroutines.SuspendFunction1)'
+        reason: '旧版 Long 重载请转换为 Duration 重载。'
+      - value: 'kotlin.io.print'
+        reason: '禁止使用 print 打印日志，请使用 SLF4J Logger。'
+      - value: 'kotlin.io.println'
+        reason: '禁止使用 println 打印日志，请使用 SLF4J Logger。'
+      - value: 'java.io.PrintStream.print'
+        reason: '禁止使用 System.out/System.err 打印日志，请使用 SLF4J Logger。'
+      - value: 'java.io.PrintStream.println'
+        reason: '禁止使用 System.out/System.err 打印日志，请使用 SLF4J Logger。'
+      - value: 'java.io.PrintStream.printf'
+        reason: '禁止使用 System.out/System.err 打印日志，请使用 SLF4J Logger。'
+      - value: 'java.io.PrintStream.format'
+        reason: '禁止使用 System.out/System.err 打印日志，请使用 SLF4J Logger。'
+      - value: 'java.lang.Throwable.printStackTrace'
+        reason: '禁止使用 printStackTrace，请将异常对象作为 SLF4J 日志最后一个参数传入。'
+      - value: 'org.slf4j.LoggerFactory.getLogger(java.lang.Class)'
+        reason: 'logger 名称必须使用固定简单类名字符串（如 LoggerFactory.getLogger("Foo")），禁止通过 Class/反射获取，也不要为此保留业务类名。'
+
+coroutines:
+  active: true
+  GlobalCoroutineUsage:
+    active: true
+  RedundantSuspendModifier:
+    active: true
+  SleepInsteadOfDelay:
+    active: true
+  SuspendFunInFinallySection:
+    active: true
+  SuspendFunSwallowedCancellation:
+    active: true
+
+potential-bugs:
+  active: true
+  Deprecation:
+    active: true
+  EqualsWithHashCodeExist:
+    active: true
+  InvalidRange:
+    active: true
+  NullableToStringCall:
+    active: true
+  UnnecessaryNotNullCheck:
+    active: true
+  UnnecessaryNotNullOperator:
+    active: true
+  UnnecessarySafeCall:
+    active: true
+  UnreachableCatchBlock:
+    active: true
+  UnreachableCode:
+    active: true
+  UnusedUnaryOperator:
+    active: true
+  UselessPostfixExpression:
+    active: true
+  WrongEqualsTypeParameter:
+    active: true
+
+standard-library:
+  active: true
+  UselessCallOnNotNull:
+    active: true
