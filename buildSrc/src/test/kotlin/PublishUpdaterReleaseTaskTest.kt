@@ -204,4 +204,121 @@ class PublishUpdaterReleaseTaskTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun appendPayloadOmitsDistributionMetadataAndValidatesDistributionId() {
+        val appendJson = buildAppendPackagesPayload(
+            packageName = "Linux X86_64 DEB",
+            packageType = "deb",
+            versionCode = 1L,
+            versionName = "2.1.1",
+            targetOs = "Linux",
+            targetArch = "X86_64",
+            source = PackageSource.R2("00000000-0000-4000-8000-000000000002"),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val obj = JsonSlurper().parseText(appendJson) as Map<String, Any?>
+        assertEquals(setOf("packages"), obj.keys)
+        @Suppress("UNCHECKED_CAST")
+        val pkg = (obj["packages"] as List<Map<String, Any?>>).single()
+        assertEquals("Linux X86_64 DEB", pkg["name"])
+        assertEquals("r2", pkg["source"])
+        assertEquals("00000000-0000-4000-8000-000000000002", pkg["uploadId"])
+
+        validateDistributionId("29")
+        assertFailsWith<GradleException> { validateDistributionId("../29") }
+        assertFailsWith<GradleException> { validateDistributionId("") }
+    }
+
+    @Test
+    fun publishOrAppendFindsExistingDistributionByTitleAndAppendsPackage() {
+        val tempDir = Files.createTempDirectory("updater-append-test").toFile()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = server.address.port
+        val postCreateCount = AtomicInteger(0)
+        val appendCalls = AtomicInteger(0)
+        val capturedAppendBody = arrayOfNulls<String>(1)
+
+        server.createContext("/api/v1/publish/floatclock/distributions") { exchange ->
+            val path = exchange.requestURI.path
+            when {
+                exchange.requestMethod == "GET" && path == "/api/v1/publish/floatclock/distributions" -> {
+                    assertEquals("Bearer secret-token", exchange.requestHeaders.getFirst("Authorization"))
+                    val response = """{
+                        "software": "floatclock",
+                        "distributions": [
+                            {"distributionId": "29", "title": "FloatClock 2.1.1", "publishedAt": "2026-12-09T06:24:44Z", "packageCount": "1"}
+                        ]
+                    }""".toByteArray(StandardCharsets.UTF_8)
+                    exchange.sendResponseHeaders(200, response.size.toLong())
+                    exchange.responseBody.use { it.write(response) }
+                }
+                exchange.requestMethod == "POST" && path == "/api/v1/publish/floatclock/distributions" -> {
+                    postCreateCount.incrementAndGet()
+                    exchange.sendResponseHeaders(409, -1)
+                }
+                exchange.requestMethod == "POST" && path == "/api/v1/publish/floatclock/distributions/29/packages" -> {
+                    appendCalls.incrementAndGet()
+                    assertEquals("Bearer secret-token", exchange.requestHeaders.getFirst("Authorization"))
+                    assertTrue(!exchange.requestHeaders.getFirst("Idempotency-Key").isNullOrBlank())
+                    capturedAppendBody[0] = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+                    val response = """{
+                        "software": "floatclock",
+                        "distributionId": "29",
+                        "publishedAt": "2026-12-09T06:24:44Z",
+                        "updatedAt": "2026-12-13T03:15:00Z",
+                        "packages": [{"packageId": "38", "name": "Linux X86_64 DEB"}]
+                    }""".toByteArray(StandardCharsets.UTF_8)
+                    exchange.sendResponseHeaders(201, response.size.toLong())
+                    exchange.responseBody.use { it.write(response) }
+                }
+                else -> exchange.sendResponseHeaders(404, -1)
+            }
+        }
+
+        server.start()
+        try {
+            val client = UpdaterPublisherClient(
+                baseUrl = "http://127.0.0.1:$port",
+                software = "floatclock",
+                token = "secret-token",
+                stateDir = tempDir.resolve("state"),
+                sleepMillis = {},
+            )
+            val source = PackageSource.R2("00000000-0000-4000-8000-000000000099")
+            val receipt = client.publishOrAppendPackage(
+                title = "FloatClock 2.1.1",
+                distributionJson = buildDistributionPayload(
+                    title = "FloatClock 2.1.1",
+                    notes = null,
+                    packageName = "Linux X86_64 DEB",
+                    packageType = "deb",
+                    versionCode = 1L,
+                    versionName = "2.1.1",
+                    targetOs = "Linux",
+                    targetArch = "X86_64",
+                    source = source,
+                ),
+                appendPackagesJson = buildAppendPackagesPayload(
+                    packageName = "Linux X86_64 DEB",
+                    packageType = "deb",
+                    versionCode = 1L,
+                    versionName = "2.1.1",
+                    targetOs = "Linux",
+                    targetArch = "X86_64",
+                    source = source,
+                ),
+            )
+            assertEquals(0, postCreateCount.get())
+            assertEquals(1, appendCalls.get())
+            assertTrue(receipt.appended)
+            assertEquals("29", receipt.distributionId)
+            assertEquals("2026-12-13T03:15:00Z", receipt.updatedAt)
+            assertEquals(1, receipt.packageCount)
+            assertFalse(capturedAppendBody[0]!!.contains("\"title\""))
+        } finally {
+            server.stop(0)
+            tempDir.deleteRecursively()
+        }
+    }
 }

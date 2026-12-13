@@ -51,6 +51,10 @@ abstract class PublishUpdaterReleaseTask : DefaultTask() {
 
     @get:Input
     @get:Optional
+    abstract val distributionId: Property<String>
+
+    @get:Input
+    @get:Optional
     abstract val releaseNotes: Property<String>
 
     @get:Input
@@ -116,26 +120,36 @@ abstract class PublishUpdaterReleaseTask : DefaultTask() {
         val sha256 = artifactFile?.let(::computeSha256Hex)
         val fileSize = artifactFile?.length()
 
+        val explicitDistributionId = distributionId.orNull?.trim().orEmpty().takeIf { it.isNotEmpty() }
+            ?.also(::validateDistributionId)
         val stateDir = stateRootDir.get().asFile.resolve(
             "$normalizedSoftware-$code-$targetOs-$targetArch-$pkgType",
         )
 
         if (dryRun.getOrElse(false)) {
-            val previewPayload = if (externalUrl.isNotEmpty()) {
-                buildDistributionPayload(
-                    title = title,
-                    notes = notes,
+            val previewSource = if (externalUrl.isNotEmpty()) {
+                PackageSource.External(
+                    downloadUrl = externalUrl,
+                    packageSize = fileSize,
+                    sha256 = sha256,
+                )
+            } else {
+                PackageSource.R2(uploadId = "<pending-upload-id>")
+            }
+            val previewEndpoint = if (explicitDistributionId != null) {
+                "$normalizedBaseUrl/api/v1/publish/$normalizedSoftware/distributions/$explicitDistributionId/packages"
+            } else {
+                "$normalizedBaseUrl/api/v1/publish/$normalizedSoftware/distributions"
+            }
+            val previewPayload = if (explicitDistributionId != null) {
+                buildAppendPackagesPayload(
                     packageName = pkgName,
                     packageType = pkgType,
                     versionCode = code,
                     versionName = verName,
                     targetOs = targetOs,
                     targetArch = targetArch,
-                    source = PackageSource.External(
-                        downloadUrl = externalUrl,
-                        packageSize = fileSize,
-                        sha256 = sha256,
-                    ),
+                    source = previewSource,
                 )
             } else {
                 buildDistributionPayload(
@@ -147,11 +161,16 @@ abstract class PublishUpdaterReleaseTask : DefaultTask() {
                     versionName = verName,
                     targetOs = targetOs,
                     targetArch = targetArch,
-                    source = PackageSource.R2(uploadId = "<pending-upload-id>"),
+                    source = previewSource,
                 )
             }
             logger.lifecycle("Dry run — no network requests sent.")
-            logger.lifecycle("  Endpoint: $normalizedBaseUrl/api/v1/publish/$normalizedSoftware/distributions")
+            logger.lifecycle("  Endpoint: $previewEndpoint")
+            if (explicitDistributionId == null) {
+                logger.lifecycle("  Mode:     create distribution (or append if title '{}' already exists)", title)
+            } else {
+                logger.lifecycle("  Mode:     append to distributionId={}", explicitDistributionId)
+            }
             logger.lifecycle("  Target:   $targetOs / $targetArch ($pkgType)")
             if (artifactFile != null) {
                 logger.lifecycle("  Artifact: ${artifactFile.absolutePath} ($fileSize bytes)")
@@ -205,14 +224,38 @@ abstract class PublishUpdaterReleaseTask : DefaultTask() {
             targetArch = targetArch,
             source = source,
         )
-        val receipt = publisher.publishDistribution(distributionJson)
-        logger.lifecycle(
-            "Published {} distributionId={} publishedAt={} (packages={})",
-            receipt.software,
-            receipt.distributionId,
-            receipt.publishedAt,
-            receipt.packageCount,
+        val appendPackagesJson = buildAppendPackagesPayload(
+            packageName = pkgName,
+            packageType = pkgType,
+            versionCode = code,
+            versionName = verName,
+            targetOs = targetOs,
+            targetArch = targetArch,
+            source = source,
         )
+        val receipt = publisher.publishOrAppendPackage(
+            title = title,
+            explicitDistributionId = explicitDistributionId,
+            distributionJson = distributionJson,
+            appendPackagesJson = appendPackagesJson,
+        )
+        if (receipt.appended) {
+            logger.lifecycle(
+                "Appended to {} distributionId={} updatedAt={} (addedPackages={})",
+                receipt.software,
+                receipt.distributionId,
+                receipt.updatedAt ?: receipt.publishedAt,
+                receipt.packageCount,
+            )
+        } else {
+            logger.lifecycle(
+                "Published {} distributionId={} publishedAt={} (packages={})",
+                receipt.software,
+                receipt.distributionId,
+                receipt.publishedAt,
+                receipt.packageCount,
+            )
+        }
     }
 
     private fun resolveArtifactFile(required: Boolean, targetOs: String, currentVersionName: String): File? {
@@ -288,6 +331,8 @@ internal data class PublishReceipt(
     val distributionId: String,
     val publishedAt: String,
     val packageCount: Int,
+    val updatedAt: String? = null,
+    val appended: Boolean = false,
 )
 
 internal class UpdaterPublisherClient(
@@ -415,6 +460,54 @@ internal class UpdaterPublisherClient(
         }
     }
 
+    fun findDistributionIdByTitle(title: String): String? {
+        val response = getJson("$baseUrl/api/v1/publish/$software/distributions")
+        if (response.statusCode != 200) {
+            throw GradleException(
+                "Failed to list existing distributions (HTTP ${response.statusCode}): " +
+                    summarizeError(response.body),
+            )
+        }
+        val body = parseJsonObject(response.body)
+        @Suppress("UNCHECKED_CAST")
+        val distributions = body["distributions"] as? List<Map<String, Any?>> ?: emptyList()
+        val match = distributions.firstOrNull { it["title"]?.toString() == title } ?: return null
+        val id = match["distributionId"]?.toString()?.trim().orEmpty()
+        if (id.isEmpty()) {
+            throw GradleException("Distribution matching title '$title' is missing distributionId")
+        }
+        validateDistributionId(id)
+        return id
+    }
+
+    fun publishOrAppendPackage(
+        title: String,
+        explicitDistributionId: String? = null,
+        distributionJson: String,
+        appendPackagesJson: String,
+    ): PublishReceipt {
+        if (explicitDistributionId != null) {
+            return appendPackages(explicitDistributionId, appendPackagesJson)
+        }
+        val existingId = findDistributionIdByTitle(title)
+        if (existingId != null) {
+            return appendPackages(existingId, appendPackagesJson)
+        }
+        val releaseKey = loadOrCreateIdempotencyKey(stateDir, "release", distributionJson)
+        val response = postJson(
+            url = "$baseUrl/api/v1/publish/$software/distributions",
+            body = distributionJson,
+            idempotencyKey = releaseKey,
+        )
+        if (response.statusCode == 409 && extractErrorCode(response.body) == "DISTRIBUTION_TITLE_CONFLICT") {
+            val concurrentId = findDistributionIdByTitle(title)
+            if (concurrentId != null) {
+                return appendPackages(concurrentId, appendPackagesJson)
+            }
+        }
+        return parsePublishReceipt(response, appended = false)
+    }
+
     fun publishDistribution(distributionJson: String): PublishReceipt {
         val releaseKey = loadOrCreateIdempotencyKey(stateDir, "release", distributionJson)
         val response = postJson(
@@ -422,9 +515,25 @@ internal class UpdaterPublisherClient(
             body = distributionJson,
             idempotencyKey = releaseKey,
         )
+        return parsePublishReceipt(response, appended = false)
+    }
+
+    fun appendPackages(distributionId: String, appendPackagesJson: String): PublishReceipt {
+        validateDistributionId(distributionId)
+        val appendKey = loadOrCreateIdempotencyKey(stateDir, "append-$distributionId", appendPackagesJson)
+        val response = postJson(
+            url = "$baseUrl/api/v1/publish/$software/distributions/$distributionId/packages",
+            body = appendPackagesJson,
+            idempotencyKey = appendKey,
+        )
+        return parsePublishReceipt(response, appended = true)
+    }
+
+    private fun parsePublishReceipt(response: SimpleHttpResponse, appended: Boolean): PublishReceipt {
         if (response.statusCode !in setOf(200, 201)) {
+            val action = if (appended) "append packages to distribution" else "publish distribution"
             throw GradleException(
-                "Failed to publish distribution (HTTP ${response.statusCode}): " +
+                "Failed to $action (HTTP ${response.statusCode}): " +
                     summarizeError(response.body),
             )
         }
@@ -435,6 +544,8 @@ internal class UpdaterPublisherClient(
             distributionId = body["distributionId"]?.toString().orEmpty(),
             publishedAt = body["publishedAt"]?.toString().orEmpty(),
             packageCount = packages.size,
+            updatedAt = body["updatedAt"]?.toString()?.takeIf { it.isNotBlank() },
+            appended = appended,
         )
     }
 
@@ -484,6 +595,56 @@ internal fun buildDistributionPayload(
     targetArch: String,
     source: PackageSource,
 ): String {
+    val pkg = buildPackageEntry(
+        packageName = packageName,
+        packageType = packageType,
+        versionCode = versionCode,
+        versionName = versionName,
+        targetOs = targetOs,
+        targetArch = targetArch,
+        source = source,
+    )
+    val payload = linkedMapOf<String, Any?>(
+        "title" to title,
+        "packages" to listOf(pkg),
+    )
+    if (!notes.isNullOrBlank()) {
+        payload["descriptionMarkdown"] = notes
+        payload["descriptionPlainText"] = notes
+    }
+    return JsonOutput.toJson(payload)
+}
+
+internal fun buildAppendPackagesPayload(
+    packageName: String,
+    packageType: String,
+    versionCode: Long,
+    versionName: String,
+    targetOs: String,
+    targetArch: String,
+    source: PackageSource,
+): String {
+    val pkg = buildPackageEntry(
+        packageName = packageName,
+        packageType = packageType,
+        versionCode = versionCode,
+        versionName = versionName,
+        targetOs = targetOs,
+        targetArch = targetArch,
+        source = source,
+    )
+    return JsonOutput.toJson(linkedMapOf("packages" to listOf(pkg)))
+}
+
+private fun buildPackageEntry(
+    packageName: String,
+    packageType: String,
+    versionCode: Long,
+    versionName: String,
+    targetOs: String,
+    targetArch: String,
+    source: PackageSource,
+): Map<String, Any?> {
     val pkg = linkedMapOf<String, Any?>(
         "name" to packageName,
         "packageType" to packageType,
@@ -508,15 +669,7 @@ internal fun buildDistributionPayload(
             }
         }
     }
-    val payload = linkedMapOf<String, Any?>(
-        "title" to title,
-        "packages" to listOf(pkg),
-    )
-    if (!notes.isNullOrBlank()) {
-        payload["descriptionMarkdown"] = notes
-        payload["descriptionPlainText"] = notes
-    }
-    return JsonOutput.toJson(payload)
+    return pkg
 }
 
 internal fun loadOrCreateIdempotencyKey(stateDir: File, prefix: String, payloadJson: String): String {
@@ -597,6 +750,12 @@ internal fun validatePackageType(packageType: String) {
     }
 }
 
+internal fun validateDistributionId(distributionId: String) {
+    if (!Regex("^[A-Za-z0-9_-]{1,64}$").matches(distributionId)) {
+        throw GradleException("Invalid updater.distributionId '$distributionId'.")
+    }
+}
+
 internal fun detectUpdaterOs(osName: String = System.getProperty("os.name").orEmpty()): String = when {
     osName.startsWith("Mac", ignoreCase = true) -> "MacOS"
     osName.startsWith("Windows", ignoreCase = true) -> "Windows"
@@ -629,6 +788,13 @@ internal fun resolvePackageType(override: String, artifactFile: File?, targetOs:
 private fun parseJsonObject(body: String): Map<String, Any?> =
     JsonSlurper().parseText(body) as? Map<String, Any?>
         ?: throw GradleException("Expected JSON object response")
+
+private fun extractErrorCode(body: String): String? {
+    val parsed = runCatching { parseJsonObject(body) }.getOrNull()
+    @Suppress("UNCHECKED_CAST")
+    val error = parsed?.get("error") as? Map<String, Any?>
+    return error?.get("code")?.toString()?.takeIf { it.isNotBlank() }
+}
 
 private fun summarizeError(body: String): String {
     val parsed = runCatching { parseJsonObject(body) }.getOrNull()

@@ -247,6 +247,7 @@ tasks.register<PublishUpdaterReleaseTask>("publishReleaseToUpdater") {
     releaseFilePath.set(providers.gradleProperty("updater.releaseFile").orElse(""))
     externalDownloadUrl.set(providers.gradleProperty("updater.externalUrl").orElse(""))
     releaseTitle.set(providers.gradleProperty("updater.releaseTitle").orElse(""))
+    distributionId.set(providers.gradleProperty("updater.distributionId").orElse(""))
     releaseNotes.set(providers.gradleProperty("updater.releaseNotes").orElse(""))
     releaseNotesFile.set(providers.gradleProperty("updater.releaseNotesFile").orElse(""))
     packageName.set(providers.gradleProperty("updater.packageName").orElse(""))

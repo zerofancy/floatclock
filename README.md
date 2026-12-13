@@ -58,7 +58,7 @@ updater.publishToken=
 # 2. 先预览发布参数（不发网络请求）
 ./gradlew publishReleaseToUpdater -Pupdater.dryRun=true
 
-# 3. 直传 R2 并原子发布（支持 -Pupdater.releaseTitle / -Pupdater.releaseNotes / -Pupdater.releaseNotesFile / -Pupdater.releaseFile / -Pupdater.externalUrl）
+# 3. 直传 R2 并原子发布（同名分发已存在时自动追加软件包；支持 -Pupdater.distributionId / -Pupdater.releaseTitle / -Pupdater.releaseNotes / -Pupdater.releaseNotesFile / -Pupdater.releaseFile / -Pupdater.externalUrl）
 ./gradlew publishReleaseToUpdater -Pupdater.releaseNotes="修复若干问题"
 ```
 
