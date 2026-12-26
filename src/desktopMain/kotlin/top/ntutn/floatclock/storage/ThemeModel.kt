@@ -7,6 +7,13 @@ import okio.BufferedSink
 import okio.BufferedSource
 
 @Serializable
+data class SavedWindowPosition(
+    val x: Int,
+    val y: Int,
+    val displayId: String? = null,
+)
+
+@Serializable
 data class ThemeModel(
     val theme: String,
     val colorR: Int,
@@ -16,6 +23,7 @@ data class ThemeModel(
     val backgroundColor: String = DEFAULT_BACKGROUND,
     val showOutline: Boolean = false,
     val outlineColor: String = "white",
+    val windowPositions: Map<String, SavedWindowPosition> = emptyMap(),
 ) {
     object Serializer: OkioSerializer<ThemeModel> {
         private val jsonClient = Json {

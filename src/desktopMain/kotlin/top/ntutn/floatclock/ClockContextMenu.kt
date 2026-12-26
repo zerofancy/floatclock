@@ -26,6 +26,7 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 private val MENU_DISMISS_TIMEOUT = 1200.milliseconds
+private val TRAY_MENU_INITIAL_GRACE = 2500.milliseconds
 private val MENU_DISMISS_POLL_INTERVAL = 100.milliseconds
 
 private val BACKGROUND_LABELS = linkedMapOf(
@@ -95,6 +96,7 @@ internal class ClockContextMenu(
     private val settings: ClockSettings,
     private val scope: CoroutineScope,
     private val autoStartSupported: Boolean,
+    private val onResetPosition: (String?) -> Unit,
     private val onCheckUpdate: () -> Unit,
     private val onShowAbout: () -> Unit,
     private val onExit: () -> Unit,
@@ -103,12 +105,14 @@ internal class ClockContextMenu(
     private val styleMenuDigitalItem = JCheckBoxMenuItem("数码管样式")
     private val styleMenuNormalItem = JCheckBoxMenuItem("普通样式")
     private val showNetSpeedMenuItem = JCheckBoxMenuItem("显示网速")
+    private val resetPositionMenuItem = JMenuItem("重置位置")
     private val showOutlineMenuItem = JCheckBoxMenuItem("显示描边")
     private val outlineMenu = JMenu("描边颜色")
     private val backgroundMenu = JMenu("背景色")
     private val outlineMenuItems = createOutlineMenuItems()
     private val backgroundMenuItems = createBackgroundMenuItems()
     private val loginItemMenuItem = JCheckBoxMenuItem("开机启动")
+    private var activeTargetId: String? = MAIN_OVERLAY_ID
 
     val popupMenu: JPopupMenu = JPopupMenu().apply {
         add(buildStyleMenu())
@@ -129,6 +133,10 @@ internal class ClockContextMenu(
             settings.update { it.copy(showNetSpeed = selected) }
         }
         add(showNetSpeedMenuItem)
+        resetPositionMenuItem.addActionListener {
+            onResetPosition(activeTargetId)
+        }
+        add(resetPositionMenuItem)
         if (autoStartSupported) {
             addSeparator()
             loginItemMenuItem.addActionListener {
@@ -160,6 +168,7 @@ internal class ClockContextMenu(
         styleMenuDigitalItem.isSelected = appearance.style == "digital"
         styleMenuNormalItem.isSelected = appearance.style == "normal"
         showNetSpeedMenuItem.isSelected = appearance.showNetSpeed
+        resetPositionMenuItem.isEnabled = ready
         syncOutlineMenuState(outlineMenu, showOutlineMenuItem, outlineMenuItems, appearance, ready)
         backgroundMenu.isEnabled = ready && !appearance.showOutline
         backgroundMenu.text = if (appearance.showOutline) "背景色（描边时固定透明）" else "背景色"
@@ -176,12 +185,40 @@ internal class ClockContextMenu(
         foregroundMenu.applyRandomColor()
     }
 
-    fun showAt(location: Point) {
+    fun showAt(targetId: String?, location: Point) {
         SwingUtilities.invokeLater {
-            popupMenu.location = location
-            popupMenu.invoker = popupMenu
-            popupMenu.isVisible = true
+            showMenuOnEdt(targetId, location)
         }
+    }
+
+    fun toggleAt(targetId: String?, location: Point) {
+        SwingUtilities.invokeLater {
+            if (popupMenu.isVisible) {
+                popupMenu.isVisible = false
+            } else {
+                showMenuOnEdt(targetId, location)
+            }
+        }
+    }
+
+    private fun showMenuOnEdt(targetId: String?, location: Point) {
+        activeTargetId = targetId
+        if (popupMenu.isVisible) {
+            popupMenu.isVisible = false
+        }
+        val size = popupMenu.preferredSize
+        val displays = queryDisplaySnapshots().map { it.info }
+        val adjusted = if (displays.isNotEmpty()) {
+            val display = findDisplayForPoint(displays, location.x, location.y)
+            val loc = computePopupLocation(location.x, location.y, size.width, size.height, display.workArea)
+            Point(loc.x, loc.y)
+        } else {
+            location
+        }
+        popupMenu.location = adjusted
+        popupMenu.invoker = popupMenu
+        popupMenu.isVisible = true
+        SwingUtilities.getWindowAncestor(popupMenu)?.toFront()
     }
 
     private fun buildStyleMenu(): JMenu = JMenu("时钟样式").apply {
@@ -216,7 +253,9 @@ internal class ClockContextMenu(
         var dismissJob: Job? = null
         menu.addPopupMenuListener(object : PopupMenuListener {
             override fun popupMenuWillBecomeVisible(e: PopupMenuEvent?) {
+                val openedFromTray = activeTargetId == null
                 dismissJob = scope.launch {
+                    var enteredAppWindow = false
                     var outsideSince: TimeMark? = null
                     while (menu.isVisible) {
                         delay(MENU_DISMISS_POLL_INTERVAL)
@@ -224,14 +263,22 @@ internal class ClockContextMenu(
                             isPointerInAnyAppWindow()
                         }
                         if (inSafeZone) {
+                            enteredAppWindow = true
                             outsideSince = null
                         } else if (outsideSince == null) {
                             outsideSince = TimeSource.Monotonic.markNow()
-                        } else if (outsideSince.elapsedNow() >= MENU_DISMISS_TIMEOUT) {
-                            withContext(Dispatchers.Swing) {
-                                if (menu.isVisible) menu.isVisible = false
+                        } else {
+                            val timeout = if (openedFromTray && !enteredAppWindow) {
+                                TRAY_MENU_INITIAL_GRACE
+                            } else {
+                                MENU_DISMISS_TIMEOUT
                             }
-                            break
+                            if (outsideSince.elapsedNow() >= timeout) {
+                                withContext(Dispatchers.Swing) {
+                                    if (menu.isVisible) menu.isVisible = false
+                                }
+                                break
+                            }
                         }
                     }
                 }

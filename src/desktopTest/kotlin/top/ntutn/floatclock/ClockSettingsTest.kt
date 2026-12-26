@@ -4,11 +4,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import okio.Buffer
+import top.ntutn.floatclock.storage.SavedWindowPosition
 import top.ntutn.floatclock.storage.ThemeModel
 import java.io.IOException
 import kotlin.test.Test
@@ -25,8 +28,13 @@ class ClockSettingsTest {
         val old = ThemeModel.Serializer.readFrom(Buffer().writeUtf8(oldJson))
         assertFalse(old.showOutline)
         assertEquals("white", old.outlineColor)
+        assertEquals(emptyMap(), old.windowPositions)
         assertEquals(Color.Black, old.appearance().background)
-        val changed = old.copy(showOutline = true, outlineColor = "black")
+        val changed = old.copy(
+            showOutline = true,
+            outlineColor = "black",
+            windowPositions = mapOf("main" to SavedWindowPosition(120, 340, "display-0")),
+        )
         val buffer = Buffer()
         ThemeModel.Serializer.writeTo(changed, buffer)
         assertEquals(changed, ThemeModel.Serializer.readFrom(buffer))
@@ -64,7 +72,7 @@ class ClockSettingsTest {
             assertEquals(3, writes)
             assertEquals(Color.Black, saved.appearance().background)
         } finally {
-            job.cancelAndJoin()
+            withContext(NonCancellable) { job.cancelAndJoin() }
         }
     }
 
@@ -86,7 +94,7 @@ class ClockSettingsTest {
             assertEquals("black", settings.model.outlineColor)
             assertEquals(saved, settings.model)
         } finally {
-            job.cancelAndJoin()
+            withContext(NonCancellable) { job.cancelAndJoin() }
         }
     }
 

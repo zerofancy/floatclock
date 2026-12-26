@@ -19,7 +19,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.formdev.flatlaf.FlatLightLaf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
@@ -29,6 +31,7 @@ import top.ntutn.floatclock.generated.resources.Res
 import top.ntutn.floatclock.generated.resources.clock
 import top.ntutn.floatclock.net.NetSpeedMonitor
 import top.ntutn.floatclock.storage.DataStoreFactory
+import top.ntutn.floatclock.storage.SavedWindowPosition
 import top.ntutn.floatclock.updater.UpdateCheckWindow
 import java.text.SimpleDateFormat
 import javax.swing.SwingUtilities
@@ -95,24 +98,54 @@ fun main() {
     }
 
     application {
-        var overlayTargets by remember { mutableStateOf(currentOverlayTargets()) }
+        var displaySnapshots by remember { mutableStateOf(queryDisplaySnapshots()) }
         var screenRevision by remember { mutableStateOf(0) }
+        var resetRevision by remember { mutableStateOf(0) }
         var text by remember { mutableStateOf("00:00") }
         var aboutVisible by remember { mutableStateOf(false) }
         var updateCheckVisible by remember { mutableStateOf(false) }
         val themeDataStore = remember { DataStoreFactory().createThemeDataStore() }
         val settings = remember(themeDataStore) { ClockSettings(themeDataStore) }
         val appearance = settings.model.appearance()
+        val displays = remember(displaySnapshots) { displaySnapshots.map { it.info } }
+        val overlayTargets = remember(displaySnapshots, settings.ready, resetRevision) {
+            currentOverlayTargets(displaySnapshots, settings.model.windowPositions)
+        }
         val netSpeedMonitor = remember { NetSpeedMonitor() }
         val netSpeed by netSpeedMonitor.speed.collectAsState()
         val scope = rememberCoroutineScope()
         val digitalFontFamily = remember { loadDigitalFontFamily() }
+
+        val onResetPosition: (String?) -> Unit = remember(settings) {
+            { targetId ->
+                if (targetId == null) {
+                    if (settings.model.windowPositions.isNotEmpty()) {
+                        settings.update { current -> current.copy(windowPositions = emptyMap()) }
+                    }
+                } else if (targetId in settings.model.windowPositions) {
+                    settings.update { current ->
+                        current.copy(windowPositions = current.windowPositions - targetId)
+                    }
+                }
+                val latest = queryDisplaySnapshots()
+                displaySnapshots = latest
+                resetRevision++
+            }
+        }
+        val onPositionCommitted: (String, SavedWindowPosition) -> Unit = remember(settings) {
+            { targetId, position ->
+                settings.update { current ->
+                    current.copy(windowPositions = current.windowPositions + (targetId to position))
+                }
+            }
+        }
 
         val contextMenu = remember(settings) {
             ClockContextMenu(
                 settings = settings,
                 scope = scope,
                 autoStartSupported = isAutoStartSupported,
+                onResetPosition = onResetPosition,
                 onCheckUpdate = { updateCheckVisible = true },
                 onShowAbout = { aboutVisible = true },
                 onExit = ::exitApplication,
@@ -134,14 +167,24 @@ fun main() {
             }
         }
 
-        // 监听显示器热插拔：拔出外接屏时移除对应悬浮窗，接入时补建。
-        // AWT 无显示器变更事件，故在 EDT 上轮询 GraphicsDevice。
+        // 监听显示器热插拔及任务栏/Dock/工作区变化：
+        // AWT 无完整显示器与工作区变更事件，故定期刷新并在几何或工作区变化时重定位/裁剪。
         LaunchedEffect(Unit) {
+            val initialLinuxWorkArea = withContext(Dispatchers.Default) { refreshLinuxNetWorkArea() }
+            if (initialLinuxWorkArea != null) {
+                val refreshed = withContext(Dispatchers.Swing) { queryDisplaySnapshots(initialLinuxWorkArea) }
+                if (refreshed.map { it.info } != displaySnapshots.map { it.info }) {
+                    displaySnapshots = refreshed
+                    screenRevision++
+                }
+            }
             while (true) {
                 delay(SCREEN_POLL_INTERVAL)
-                val latest = withContext(Dispatchers.Swing) { currentOverlayTargets() }
-                if (latest.map { it.id } != overlayTargets.map { it.id }) {
-                    overlayTargets = latest
+                val linuxWorkArea = withContext(Dispatchers.Default) { refreshLinuxNetWorkArea() }
+                val latest = withContext(Dispatchers.Swing) { queryDisplaySnapshots(linuxWorkArea) }
+                if (latest.map { it.info } != displaySnapshots.map { it.info }) {
+                    logger.debug("Display workspace changed: {}", latest.map { it.info })
+                    displaySnapshots = latest
                     screenRevision++
                 }
             }
@@ -150,6 +193,30 @@ fun main() {
         LaunchedEffect(appearance, settings.ready) {
             withContext(Dispatchers.Swing) {
                 contextMenu.syncAppearance(appearance, settings.ready)
+            }
+        }
+
+        // 安装系统托盘图标并复用现有右键菜单；应用退出时自动清理托盘图标。
+        LaunchedEffect(contextMenu) {
+            val iconBytes = withContext(Dispatchers.Default) {
+                try {
+                    Res.readBytes("drawable/clock.png")
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (exception: Exception) {
+                    logger.warn("Failed to load tray icon resource", exception)
+                    null
+                }
+            }
+            val trayIcon = ClockTrayIcon.install(
+                iconBytes = iconBytes,
+                tooltip = BuildConfig.APP_NAME,
+                onToggleMenu = { location -> contextMenu.toggleAt(targetId = null, location = location) },
+            ) ?: return@LaunchedEffect
+            try {
+                awaitCancellation()
+            } finally {
+                trayIcon.remove()
             }
         }
 
@@ -187,12 +254,16 @@ fun main() {
             key(target.id) {
                 OverlayWindow(
                     target = target,
+                    displays = displays,
                     screenRevision = screenRevision,
+                    resetRevision = resetRevision,
+                    savedPosition = settings.model.windowPositions[target.id],
                     text = text,
                     appearance = appearance,
                     digitalFontFamily = digitalFontFamily,
                     netSpeed = netSpeed,
                     onOpenContextMenu = openContextMenu,
+                    onPositionCommitted = onPositionCommitted,
                     onRandomColor = applyRandomColor,
                 )
             }
