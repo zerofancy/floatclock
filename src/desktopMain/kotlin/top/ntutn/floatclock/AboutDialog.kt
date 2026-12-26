@@ -56,7 +56,7 @@ private val acknowledgements = listOf(
     ),
     Acknowledgement(
         "KMP Updater",
-        "https://github.com/zerofancy/kmp-updater",
+        "https://github.com/zerofancy/updater-suite",
         "对接更新服务，提供手动检查更新、应用内流式下载与文件摘要校验。",
     ),
     Acknowledgement(

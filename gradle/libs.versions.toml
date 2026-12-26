@@ -1,17 +1,17 @@
 [versions]
-keepkit = "v0.2.5"
-compose-multiplatform = "1.12.2"
-compose-material3 = "1.9.0"
-kotlin = "2.4.20"
+keepkit = "v0.2.6"
+compose-multiplatform = "1.13.0"
+compose-material3 = "1.13.0"
+kotlin = "2.4.21"
 kotlinx-coroutines = "1.11.0"
-buildconfig = "5.6.7"
-dataStore = "1.1.7"
-kotlinx-serialization = "1.11.0"
-oshi = "6.6.5"
-flatlaf = "3.7"
-slf4j = "2.0.18"
-logback = "1.6.4"
-kmp-updater = "v0.4.0"
+buildconfig = "6.1.2"
+dataStore = "1.3.0"
+kotlinx-serialization = "1.13.0"
+oshi = "7.9.1"
+flatlaf = "3.8"
+slf4j = "2.0.20"
+logback = "1.6.10"
+kmp-updater = "v0.6.0"
 detekt = "2.0.0-alpha.8"
 
 [libraries]
@@ -22,7 +22,7 @@ androidx-datastore-preferences-core = { group = "androidx.datastore", name = "da
 kotlinx-serialization = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 oshi-core = { group = "com.github.oshi", name = "oshi-core", version.ref = "oshi" }
 flatlaf = { group = "com.formdev", name = "flatlaf", version.ref = "flatlaf" }
-kmp-updater-compose = { group = "com.github.zerofancy.kmp-updater", name = "kmp-updater-compose", version.ref = "kmp-updater" }
+kmp-updater-compose = { group = "com.github.zerofancy.updater-suite", name = "kmp-updater-compose", version.ref = "kmp-updater" }
 
 slf4j-api = { group = "org.slf4j", name = "slf4j-api", version.ref = "slf4j" }
 logback-classic = { group = "ch.qos.logback", name = "logback-classic", version.ref = "logback" }

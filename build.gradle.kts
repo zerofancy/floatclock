@@ -1,7 +1,11 @@
 import dev.detekt.gradle.Detekt
+import org.gradle.api.tasks.Exec
+import org.gradle.jvm.toolchain.JavaLanguageVersion
+import org.gradle.jvm.toolchain.JavaToolchainService
+import org.gradle.jvm.toolchain.JvmVendorSpec
+import org.jetbrains.compose.desktop.application.dsl.AotMode
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
-import org.gradle.api.tasks.Exec
 import java.util.Properties
 
 val localProperties = Properties().apply {
@@ -39,6 +43,15 @@ fun String.toKotlinStringLiteral(): String = buildString(length + 2) {
     append('"')
 }
 
+val desktopJdkVersion = 25
+// Compose 1.13.0's proguardReleaseJars reads <javaHome>/jmods/*.jmod; pin a JDK 25 vendor that still ships jmods
+// (unlike JEP 493 jmod-less builds such as Temurin 25) and matches gradle-daemon-jvm.properties.
+val desktopJdkVendor = JvmVendorSpec.MICROSOFT
+val desktopJavaLauncher = extensions.getByType<JavaToolchainService>().launcherFor {
+    languageVersion.set(JavaLanguageVersion.of(desktopJdkVersion))
+    vendor.set(desktopJdkVendor)
+}
+
 val generatedMacOSResources = layout.buildDirectory.dir("generated/macosResources")
 val macOSBridgeSource = layout.projectDirectory.file("src/desktopMain/native/macos/FloatClockMacOS.m")
 val macOSNetworkSource = layout.projectDirectory.file("src/desktopMain/native/macos/FloatClockNetworkStats.m")
@@ -57,7 +70,7 @@ val compileMacOSBridge by tasks.registering(Exec::class) {
     doFirst {
         val outputFile = macOSBridgeLibrary.get().asFile
         outputFile.parentFile.mkdirs()
-        val javaHome = System.getProperty("java.home")
+        val javaHome = desktopJavaLauncher.get().metadata.installationPath.asFile.absolutePath
         commandLine(
             "xcrun", "clang",
             "-dynamiclib",
@@ -84,7 +97,7 @@ val compileMacOSNetworkStatsTest by tasks.registering(Exec::class) {
     doFirst {
         val binary = macOSNetworkTestBinary.get().asFile
         binary.parentFile.mkdirs()
-        val javaHome = System.getProperty("java.home")
+        val javaHome = desktopJavaLauncher.get().metadata.installationPath.asFile.absolutePath
         commandLine(
             "xcrun", "clang", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
             "-framework", "Foundation",
@@ -139,12 +152,16 @@ repositories {
             maven("https://jitpack.io")
         }
         filter {
-            includeGroup("com.github.zerofancy.kmp-updater")
+            includeGroup("com.github.zerofancy.updater-suite")
         }
     }
 }
 
 kotlin {
+    jvmToolchain {
+        languageVersion.set(JavaLanguageVersion.of(desktopJdkVersion))
+        vendor.set(desktopJdkVendor)
+    }
     jvm("desktop")
     sourceSets {
         val desktopMain by getting
@@ -198,6 +215,7 @@ tasks.withType<AbstractJPackageTask>().configureEach {
 
 compose.desktop {
     application {
+        javaHome = desktopJavaLauncher.get().metadata.installationPath.asFile.absolutePath
         mainClass = "top.ntutn.floatclock.FloatClock"
         nativeDistributions {
             // Logback's configuration initialization loads javax.naming.Context.
@@ -225,6 +243,9 @@ compose.desktop {
             isEnabled.set(true)
             obfuscate.set(true)
             configurationFiles.from(project.file("compose-desktop.pro"))
+        }
+        buildTypes.release.aot {
+            mode = AotMode.AppCdsAuto
         }
         args("--release")
         jvmArgs += listOf(

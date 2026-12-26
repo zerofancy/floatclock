@@ -69,7 +69,7 @@ updater.publishToken=
 - [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform)：构建桌面界面、悬浮时钟窗口与交互。
 - [FlatLaf](https://www.formdev.com/flatlaf/)：在 Windows 上提供现代化的 Swing 外观，改善上下文菜单样式与留白。
 - [Jetpack DataStore (Okio)](https://developer.android.com/topic/libraries/architecture/datastore)：持久化保存颜色、时钟样式等应用设置。
-- [KMP Updater](https://github.com/zerofancy/kmp-updater)：对接更新服务，提供手动检查更新、应用内流式下载与文件摘要校验。
+- [KMP Updater](https://github.com/zerofancy/updater-suite)：对接更新服务，提供手动检查更新、应用内流式下载与文件摘要校验。
 - [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines)：处理异步任务、状态流、定时刷新与 Swing 线程调度。
 - [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization)：序列化应用设置，并解析中国色 JSON 数据。
 - [OSHI](https://github.com/oshi/oshi)：在 Windows、Linux 上读取网卡收发字节数；macOS 使用系统原生路由统计，计算并显示实时网速。
