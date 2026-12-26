@@ -114,9 +114,9 @@ plugins {
 }
 
 group = "top.ntutn"
-version = "2.1.1"
+version = "2.2.0"
 // 更新服务按正整数 versionCode 比较版本；每次对外发布新版本时手动递增。
-val appVersionCode = 1L
+val appVersionCode = 2L
 
 val updaterBaseUrl = localOrGradleProperty("updater.baseUrl", "UPDATER_BASE_URL")
 val updaterSoftware = localOrGradleProperty("updater.software", "UPDATER_SOFTWARE")
